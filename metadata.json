@@ -1,0 +1,6 @@
+{
+  "name": "A-Town Musik Studio",
+  "description": "A-Town Musik Studio ist eine moderne KI-Musik-Workstation mit erweitertem Custom & Simple Modus, bis zu 5 Minuten Song-Kompositionen, Stem-Isolation, KI-Songtext-Studio, Benutzerprofilen, Playlists, interaktiven Wellenformen und Karaoke-Sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

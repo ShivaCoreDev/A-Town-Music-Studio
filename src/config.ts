@@ -14,6 +14,6 @@ export const CONFIG = {
   MODEL_ID_FULL: "audio-production-full-v1",
   MODEL_ID_SHORT: "audio-production-clip-v1",
   IMAGE_MODEL: "gemini-2.5-flash-image",
-  TEXT_MODEL: "gemini-3-flash-preview",
+  TEXT_MODEL: "gemini-3.8-flash",
   IS_MAINTENANCE_MODE: false,
 };

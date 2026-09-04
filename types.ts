@@ -2,8 +2,62 @@
 export type Duration = 'Clip (30s)' | 'Standard (2m)' | 'Pro (3m)' | 'Extended (5m)' | 'Pro';
 export type LyricsOption = 'Auto' | 'Custom' | 'Instrumental';
 export type ComposerMode = 'simple' | 'custom';
-export type ActiveTab = 'create' | 'library' | 'playlists' | 'profile' | 'explore';
+export type ActiveTab = 'create' | 'library' | 'playlists' | 'profile' | 'explore' | 'daw' | 'toolchain';
 export type StemType = 'all' | 'vocals' | 'instrumental' | 'bass' | 'drums';
+
+export type MasteringPresetId = 'club_punch' | 'radio_clarity' | 'vintage_vinyl' | 'warm_acoustic' | 'sub_bass_boost';
+
+export interface MasteringPreset {
+  id: MasteringPresetId;
+  name: string;
+  description: string;
+  badge: string;
+  lowGain: number; // dB
+  midLowGain: number; // dB
+  midHighGain: number; // dB
+  highGain: number; // dB
+  compressorRatio: number;
+  compressorThreshold: number; // dB
+  drive: number; // 0 to 1
+}
+
+export interface MasteringProfileBlend {
+  profileA: MasteringPresetId;
+  profileB: MasteringPresetId;
+  ratio: number; // 0 to 100 (0 = 100% A, 100 = 100% B)
+}
+
+export interface VocalEffectsConfig {
+  reverbTail: boolean;
+  studioCompression: boolean;
+  vocalDoubler: boolean;
+  pitchCorrection: boolean;
+}
+
+export interface VoiceReferenceSeed {
+  fileName: string;
+  fileSize: number;
+  durationSec?: number;
+  mimeType: string;
+  base64Data: string;
+  previewUrl?: string;
+  recordedDate?: number;
+}
+
+export type AudioExportFormat = 'WAV' | 'MP3' | 'FLAC';
+
+export interface MoodColorTheme {
+  id: string;
+  name: string;
+  description: string;
+  accentClass: string;
+  accentBgClass: string;
+  gradientClass: string;
+  cardGradient: string;
+  borderClass: string;
+  textClass: string;
+  badgeBg: string;
+}
 
 export interface ExampleSong {
   id: string;
@@ -55,6 +109,17 @@ export interface SongResult {
   stemVocalsUrl?: string | null;
   stemInstrumentalUrl?: string | null;
   activeStem?: StemType;
+
+  // New audio engineering & mood features
+  masteringPreset?: MasteringPresetId;
+  masteringBlend?: MasteringProfileBlend;
+  smartMixApplied?: boolean;
+  smartMixPreset?: string;
+  smartMixPreviewActive?: boolean;
+  exportFormat?: AudioExportFormat;
+  voiceReferenceUsed?: boolean;
+  vocalEffects?: VocalEffectsConfig;
+  moodThemeId?: string;
 }
 
 export interface SavedPrompt {

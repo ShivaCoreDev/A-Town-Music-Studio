@@ -17,6 +17,7 @@ interface AudioPlayerBarProps {
   onRemixTrack?: (track: SongResult | ExampleSong) => void;
   onOpenLyrics?: (track: SongResult | ExampleSong) => void;
   onOpenKaraoke?: (track: SongResult | ExampleSong) => void;
+  onShare?: (track: SongResult | ExampleSong) => void;
   currentTime?: number;
   onSeek?: (seconds: number) => void;
   onTimeUpdate?: (seconds: number) => void;
@@ -41,6 +42,7 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
   onRemixTrack,
   onOpenLyrics,
   onOpenKaraoke,
+  onShare,
   currentTime: controlledCurrentTime,
   onSeek: controlledOnSeek,
   onTimeUpdate,
@@ -352,6 +354,18 @@ export const AudioPlayerBar: React.FC<AudioPlayerBarProps> = ({
             <Icons.ListMusic className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">+ Playlist</span>
           </button>
+
+          {/* Social Share & Deep Link Button */}
+          {onShare && (
+            <button
+              onClick={() => onShare(currentTrack)}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-sky-50 hover:bg-sky-100 border border-sky-200/70 text-sky-700 rounded-xl text-xs font-bold transition-all shadow-2xs active:scale-95"
+              title="Song auf X, Facebook oder via Deep Link teilen"
+            >
+              <Icons.Share2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Teilen</span>
+            </button>
+          )}
 
           {/* Volume Control */}
           <div className="hidden md:flex items-center gap-1.5 text-gray-500">

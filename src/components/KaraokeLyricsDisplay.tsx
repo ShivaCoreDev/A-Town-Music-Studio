@@ -1,6 +1,35 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { parseKaraokeLyrics, getActiveKaraokeState, formatKaraokeTime, KaraokeLine, KaraokeWord } from '../utils/karaokeUtils';
 import { Icons } from '../../constants';
+import { translateLyricsAI } from '../services/genaiService';
+import { translateLyricsOpenAI } from '../services/openaiService';
+
+export interface LanguageOption {
+  code: string;
+  name: string;
+  nativeName: string;
+  flag: string;
+}
+
+export const SUPPORTED_LANGUAGES: LanguageOption[] = [
+  { code: 'English', name: 'Englisch', nativeName: 'English', flag: '🇬🇧' },
+  { code: 'Deutsch', name: 'Deutsch', nativeName: 'Deutsch', flag: '🇩🇪' },
+  { code: 'Spanisch', name: 'Spanisch', nativeName: 'Español', flag: '🇪🇸' },
+  { code: 'Französisch', name: 'Französisch', nativeName: 'Français', flag: '🇫🇷' },
+  { code: 'Italienisch', name: 'Italienisch', nativeName: 'Italiano', flag: '🇮🇹' },
+  { code: 'Portugiesisch', name: 'Portugiesisch', nativeName: 'Português', flag: '🇵🇹' },
+  { code: 'Japanisch', name: 'Japanisch', nativeName: '日本語', flag: '🇯🇵' },
+  { code: 'Koreanisch', name: 'Koreanisch', nativeName: '한국어', flag: '🇰🇷' },
+  { code: 'Chinesisch', name: 'Chinesisch (Mandarin)', nativeName: '中文', flag: '🇨🇳' },
+  { code: 'Türkisch', name: 'Türkisch', nativeName: 'Türkçe', flag: '🇹🇷' },
+  { code: 'Niederländisch', name: 'Niederländisch', nativeName: 'Nederlands', flag: '🇳🇱' },
+  { code: 'Polnisch', name: 'Polnisch', nativeName: 'Polski', flag: '🇵🇱' },
+  { code: 'Russisch', name: 'Russisch', nativeName: 'Русский', flag: '🇷🇺' },
+  { code: 'Arabisch', name: 'Arabisch', nativeName: 'العربية', flag: '🇸🇦' },
+  { code: 'Schwedisch', name: 'Schwedisch', nativeName: 'Svenska', flag: '🇸🇪' },
+  { code: 'Ukrainisch', name: 'Ukrainisch', nativeName: 'Українська', flag: '🇺🇦' },
+  { code: 'Griechisch', name: 'Griechisch', nativeName: 'Ελληνικά', flag: '🇬🇷' },
+];
 
 interface KaraokeLyricsDisplayProps {
   rawLyrics: string;
@@ -31,14 +60,58 @@ export const KaraokeLyricsDisplay: React.FC<KaraokeLyricsDisplayProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const activeLineRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const scrollTimeoutRef = useRef<any>(null);
+  const lastRawLyricsRef = useRef(rawLyrics);
+
   const [userHasScrolled, setUserHasScrolled] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
-  const scrollTimeoutRef = useRef<any>(null);
+
+  // Translation States
+  const [selectedLang, setSelectedLang] = useState<string>('original');
+  const [translations, setTranslations] = useState<Record<string, string>>({});
+  const [isTranslating, setIsTranslating] = useState<boolean>(false);
+  const [translationError, setTranslationError] = useState<string | null>(null);
+  const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
+  const [searchLangQuery, setSearchLangQuery] = useState<string>('');
+
+  // Reset translations cache if original song lyrics change
+  useEffect(() => {
+    if (lastRawLyricsRef.current !== rawLyrics) {
+      lastRawLyricsRef.current = rawLyrics;
+      setSelectedLang('original');
+      setTranslations({});
+      setTranslationError(null);
+    }
+  }, [rawLyrics]);
+
+  // Click outside listener for translation dropdown
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    if (isDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isDropdownOpen]);
+
+  // Active lyrics to display (original or translated)
+  const displayLyrics = useMemo(() => {
+    if (selectedLang !== 'original' && translations[selectedLang]) {
+      return translations[selectedLang];
+    }
+    return rawLyrics;
+  }, [selectedLang, translations, rawLyrics]);
 
   // Parse lines with intelligent timing
   const karaokeLines: KaraokeLine[] = useMemo(() => {
-    return parseKaraokeLyrics(rawLyrics, duration);
-  }, [rawLyrics, duration]);
+    return parseKaraokeLyrics(displayLyrics, duration);
+  }, [displayLyrics, duration]);
 
   // Determine active line and active word state
   const { activeLineIndex, activeLine, activeWordIndex } = useMemo(() => {
@@ -58,7 +131,6 @@ export const KaraokeLyricsDisplay: React.FC<KaraokeLyricsDisplayProps> = ({
 
   // Handle user manual scroll interaction
   const handleContainerScroll = () => {
-    // If user scrolled manually, pause auto-scroll briefly
     setUserHasScrolled(true);
     if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
     scrollTimeoutRef.current = setTimeout(() => {
@@ -67,8 +139,8 @@ export const KaraokeLyricsDisplay: React.FC<KaraokeLyricsDisplayProps> = ({
   };
 
   const handleCopyText = () => {
-    if (!rawLyrics) return;
-    navigator.clipboard.writeText(rawLyrics);
+    if (!displayLyrics) return;
+    navigator.clipboard.writeText(displayLyrics);
     setCopiedNotice(true);
     setTimeout(() => setCopiedNotice(false), 2000);
   };
@@ -83,7 +155,60 @@ export const KaraokeLyricsDisplay: React.FC<KaraokeLyricsDisplayProps> = ({
     }
   };
 
-  if (karaokeLines.length === 0) {
+  // Trigger on-the-fly Gemini translation
+  const handleSelectLanguage = async (targetLang: string) => {
+    setIsDropdownOpen(false);
+    setTranslationError(null);
+
+    if (targetLang === 'original') {
+      setSelectedLang('original');
+      return;
+    }
+
+    setSelectedLang(targetLang);
+
+    // If already cached in memory, no need to re-fetch
+    if (translations[targetLang]) {
+      return;
+    }
+
+    if (!rawLyrics || !rawLyrics.trim()) {
+      return;
+    }
+
+    setIsTranslating(true);
+    try {
+      let translatedText = '';
+      try {
+        translatedText = await translateLyricsAI(rawLyrics, targetLang);
+      } catch (geminiErr) {
+        console.warn('Gemini translation failed, trying OpenAI...', geminiErr);
+        translatedText = await translateLyricsOpenAI(rawLyrics, targetLang);
+      }
+
+      setTranslations(prev => ({
+        ...prev,
+        [targetLang]: translatedText
+      }));
+    } catch (err: any) {
+      console.error('Failed to translate lyrics:', err);
+      setTranslationError(`Übersetzung nach ${targetLang} fehlgeschlagen. Bitte erneut versuchen.`);
+    } finally {
+      setIsTranslating(false);
+    }
+  };
+
+  const currentLangObj = SUPPORTED_LANGUAGES.find(l => l.code === selectedLang);
+
+  const filteredLanguages = useMemo(() => {
+    if (!searchLangQuery.trim()) return SUPPORTED_LANGUAGES;
+    const q = searchLangQuery.toLowerCase();
+    return SUPPORTED_LANGUAGES.filter(
+      l => l.name.toLowerCase().includes(q) || l.nativeName.toLowerCase().includes(q) || l.code.toLowerCase().includes(q)
+    );
+  }, [searchLangQuery]);
+
+  if (!rawLyrics || rawLyrics.trim().length === 0) {
     return (
       <div className={`p-8 text-center rounded-2xl ${
         theme === 'dark' || theme === 'studio' ? 'bg-zinc-900/60 text-zinc-400 border border-zinc-800' : 'bg-gray-50 text-gray-400 border border-gray-100'
@@ -107,21 +232,173 @@ export const KaraokeLyricsDisplay: React.FC<KaraokeLyricsDisplayProps> = ({
 
   return (
     <div className="relative flex flex-col h-full select-none">
-      {/* Top Floating Mini-Bar (Actions & Sync Re-center) */}
-      <div className="flex items-center justify-between gap-2 px-1 pb-3 text-xs border-b border-gray-100 dark:border-zinc-800/80 mb-2">
-        <div className="flex items-center gap-2">
-          <span className="flex h-2 w-2 relative">
-            {isPlaying && (
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-            )}
-            <span className={`relative inline-flex rounded-full h-2 w-2 ${isPlaying ? 'bg-blue-600' : 'bg-gray-400'}`}></span>
-          </span>
-          <span className={`font-bold tracking-wider uppercase text-[10px] ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
-            Karaoke-Sync {isPlaying ? '• Live' : '• Bereit'}
-          </span>
+      {/* Top Floating Bar: Status, AI Translation Dropdown & Quick Actions */}
+      <div className="flex items-center justify-between flex-wrap gap-2 px-1 pb-3 text-xs border-b border-gray-100 dark:border-zinc-800/80 mb-2">
+        
+        {/* Left: Karaoke Status Indicator & Active Translation Badge */}
+        <div className="flex items-center flex-wrap gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="flex h-2 w-2 relative">
+              {isPlaying && (
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+              )}
+              <span className={`relative inline-flex rounded-full h-2 w-2 ${isPlaying ? 'bg-blue-600' : 'bg-gray-400'}`}></span>
+            </span>
+            <span className={`font-bold tracking-wider uppercase text-[10px] ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
+              Karaoke-Sync {isPlaying ? '• Live' : '• Bereit'}
+            </span>
+          </div>
+
+          {selectedLang !== 'original' && (
+            <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 text-[10px] font-bold flex items-center gap-1 animate-in fade-in">
+              <Icons.Sparkles className="w-2.5 h-2.5" />
+              <span>KI-Übersetzt ({currentLangObj?.nativeName || selectedLang})</span>
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {/* Right: Language Dropdown Selector + Auto-Sync + Copy */}
+        <div className="flex items-center gap-1.5 flex-wrap relative">
+          
+          {/* Gemini AI Translation Dropdown */}
+          <div className="relative" ref={dropdownRef}>
+            <button
+              onClick={() => setIsDropdownOpen(prev => !prev)}
+              disabled={isTranslating}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold border transition-all shadow-2xs active:scale-95 ${
+                selectedLang !== 'original'
+                  ? 'bg-indigo-600 text-white border-indigo-500 hover:bg-indigo-700'
+                  : isDark
+                  ? 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+                  : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-50 hover:text-black'
+              }`}
+              title="Songtext live mit Gemini KI übersetzen"
+            >
+              {isTranslating ? (
+                <Icons.Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-300" />
+              ) : (
+                <Icons.Languages className="w-3.5 h-3.5" />
+              )}
+              
+              <span>
+                {isTranslating
+                  ? 'Übersetze...'
+                  : selectedLang === 'original'
+                  ? '🌐 Übersetzen'
+                  : `${currentLangObj?.flag || '🌐'} ${currentLangObj?.nativeName || selectedLang}`}
+              </span>
+
+              <Icons.ChevronDown className={`w-3 h-3 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {/* Language Selection Popup Menu */}
+            {isDropdownOpen && (
+              <div className={`absolute right-0 top-full mt-1.5 w-64 rounded-2xl shadow-2xl border p-2 z-50 animate-in fade-in zoom-in-95 duration-150 ${
+                isDark
+                  ? 'bg-zinc-900/95 border-zinc-700/80 text-white backdrop-blur-xl'
+                  : 'bg-white/98 border-gray-200 text-gray-900 backdrop-blur-xl'
+              }`}>
+                {/* Header info */}
+                <div className="px-2 py-1.5 mb-1 flex items-center justify-between border-b border-gray-100 dark:border-zinc-800">
+                  <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-500">
+                    <Icons.Sparkles className="w-3 h-3" />
+                    <span>Gemini KI-Übersetzer</span>
+                  </div>
+                  <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-indigo-500/20 text-indigo-400 font-bold">Live</span>
+                </div>
+
+                {/* Filter Search Input */}
+                <div className="p-1 mb-1.5">
+                  <input
+                    type="text"
+                    value={searchLangQuery}
+                    onChange={(e) => setSearchLangQuery(e.target.value)}
+                    placeholder="Sprache suchen..."
+                    className={`w-full px-2.5 py-1 rounded-xl text-xs outline-hidden border ${
+                      isDark 
+                        ? 'bg-zinc-800 border-zinc-700 text-white placeholder-zinc-500 focus:border-indigo-500' 
+                        : 'bg-gray-50 border-gray-200 text-gray-800 placeholder-gray-400 focus:border-indigo-500'
+                    }`}
+                  />
+                </div>
+
+                {/* Languages List */}
+                <div className="max-h-56 overflow-y-auto space-y-0.5 custom-scrollbar pr-1">
+                  {/* Option: Original Text */}
+                  <button
+                    onClick={() => handleSelectLanguage('original')}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                      selectedLang === 'original'
+                        ? 'bg-indigo-600 text-white font-bold'
+                        : isDark
+                        ? 'text-zinc-300 hover:bg-zinc-800'
+                        : 'text-gray-700 hover:bg-gray-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm">🌐</span>
+                      <span>Originaltext</span>
+                    </div>
+                    {selectedLang === 'original' && <Icons.Check className="w-3.5 h-3.5" />}
+                  </button>
+
+                  <div className="h-[1px] bg-gray-100 dark:bg-zinc-800 my-1" />
+
+                  {filteredLanguages.map((lang) => {
+                    const isSelected = selectedLang === lang.code;
+                    const isCached = Boolean(translations[lang.code]);
+
+                    return (
+                      <button
+                        key={lang.code}
+                        onClick={() => handleSelectLanguage(lang.code)}
+                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white font-bold'
+                            : isDark
+                            ? 'text-zinc-300 hover:bg-zinc-800'
+                            : 'text-gray-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm">{lang.flag}</span>
+                          <span className="truncate">{lang.nativeName}</span>
+                          <span className={`text-[10px] ${isSelected ? 'text-indigo-200' : 'text-gray-400'}`}>({lang.name})</span>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          {isCached && !isSelected && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded-sm bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono">Bereit</span>
+                          )}
+                          {isSelected && <Icons.Check className="w-3.5 h-3.5" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {filteredLanguages.length === 0 && (
+                    <div className="p-3 text-center text-xs text-gray-400">
+                      Keine passende Sprache gefunden.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Quick Switch to Original if translated */}
+          {selectedLang !== 'original' && (
+            <button
+              onClick={() => setSelectedLang('original')}
+              className={`px-2 py-1 rounded-xl text-[10px] font-bold border transition-colors ${
+                isDark ? 'bg-zinc-800/80 border-zinc-700 text-zinc-300 hover:bg-zinc-700' : 'bg-gray-100 border-gray-200 text-gray-600 hover:bg-gray-200'
+              }`}
+              title="Zurück zum Originaltext"
+            >
+              Original
+            </button>
+          )}
+
           {userHasScrolled && (
             <button
               onClick={scrollToActive}
@@ -138,13 +415,41 @@ export const KaraokeLyricsDisplay: React.FC<KaraokeLyricsDisplayProps> = ({
             className={`px-2 py-1 rounded-lg font-medium text-[11px] flex items-center gap-1 transition-colors ${
               isDark ? 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
             }`}
-            title="Songtext kopieren"
+            title="Angezeigten Songtext kopieren"
           >
             {copiedNotice ? <Icons.Check className="w-3 h-3 text-emerald-500" /> : <Icons.Copy className="w-3 h-3" />}
             <span>{copiedNotice ? 'Kopiert!' : 'Text'}</span>
           </button>
         </div>
       </div>
+
+      {/* Translation Loading or Error Feedback Banner */}
+      {isTranslating && (
+        <div className="mb-2 p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-900/50 flex items-center justify-between text-xs text-indigo-800 dark:text-indigo-200 animate-in fade-in">
+          <div className="flex items-center gap-2">
+            <Icons.Loader2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400 animate-spin" />
+            <span className="font-semibold">
+              Gemini KI übersetzt Songtext nach <strong>{currentLangObj?.nativeName || selectedLang}</strong>...
+            </span>
+          </div>
+          <span className="text-[10px] text-indigo-500 font-mono">On-the-fly Sync</span>
+        </div>
+      )}
+
+      {translationError && (
+        <div className="mb-2 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 flex items-center justify-between text-xs text-amber-800 dark:text-amber-200 animate-in fade-in">
+          <div className="flex items-center gap-2">
+            <Icons.AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span className="font-medium">{translationError}</span>
+          </div>
+          <button
+            onClick={() => handleSelectLanguage(selectedLang)}
+            className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-bold"
+          >
+            Wiederholen
+          </button>
+        </div>
+      )}
 
       {/* Main Scrolling Lyrics Area */}
       <div

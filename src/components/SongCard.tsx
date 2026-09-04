@@ -12,6 +12,7 @@
 import React, { useState } from 'react';
 import { ExampleSong } from '../../types';
 import { Icons } from '../../constants';
+import { getCardGradientForTrack, detectMoodThemeFromTags } from '../utils/moodThemes';
 
 interface SongCardProps {
   /** The song data to display on the card */
@@ -23,6 +24,7 @@ interface SongCardProps {
   onAddToPlaylist?: (song: ExampleSong) => void;
   onRemix?: (song: ExampleSong) => void;
   onOpenKaraoke?: (song: ExampleSong) => void;
+  onShare?: (song: ExampleSong) => void;
   onToggleLike?: (id: string) => void;
   isLiked?: boolean;
 }
@@ -34,14 +36,20 @@ const SongCard: React.FC<SongCardProps> = ({
   onAddToPlaylist, 
   onRemix,
   onOpenKaraoke,
+  onShare,
   onToggleLike,
   isLiked = false 
 }) => {
   // State to toggle the visibility of the generation prompt overlay
   const [showPrompt, setShowPrompt] = useState(false);
+  const cardGradient = getCardGradientForTrack(song);
+  const moodTheme = detectMoodThemeFromTags(song.tags, song.prompt + ' ' + song.title);
 
   return (
-    <div className="group relative bg-white rounded-3xl overflow-hidden card-shadow transition-all duration-300 transform hover:-translate-y-1">
+    <div 
+      className={`group relative bg-white rounded-3xl overflow-hidden card-shadow transition-all duration-300 transform hover:-translate-y-1 border ${moodTheme.borderClass}`}
+      style={{ background: cardGradient }}
+    >
       {/* Cover Art and Overlay Controls */}
       <div className="relative aspect-square overflow-hidden">
         <img 
@@ -63,6 +71,15 @@ const SongCard: React.FC<SongCardProps> = ({
         
         {/* Quick action buttons in cover */}
         <div className="absolute top-4 right-4 flex items-center gap-2">
+          {onShare && (
+            <button
+              onClick={() => onShare(song)}
+              className="p-2 rounded-full bg-black/40 hover:bg-sky-600 text-white backdrop-blur-md transition-all"
+              title="Song auf Social Media teilen & Deep Link"
+            >
+              <Icons.Share2 className="w-4 h-4" />
+            </button>
+          )}
           {onOpenKaraoke && (
             <button
               onClick={() => onOpenKaraoke(song)}

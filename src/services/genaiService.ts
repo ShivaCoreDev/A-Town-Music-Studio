@@ -153,4 +153,51 @@ Keep it concise (1 to 2 sentences or comma-separated rich descriptors). Output O
   }
 };
 
+/**
+ * Translates song lyrics into a target language on-the-fly using the Gemini API.
+ * Preserves musical flow, line-by-line structure, and section markers ([Intro], [Verse], [Chorus], etc.)
+ * so karaoke synchronization remains accurate.
+ */
+export const translateLyricsAI = async (
+  rawLyrics: string,
+  targetLanguage: string
+): Promise<string> => {
+  logFunctionCall('translateLyricsAI', { lyricsLength: rawLyrics.length, targetLanguage });
+  if (!rawLyrics || !rawLyrics.trim()) return '';
+
+  try {
+    const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+    const prompt = `You are a professional music translator and lyrical songwriter.
+Translate the following song lyrics into ${targetLanguage}.
+
+Crucial Rules for Karaoke Sync:
+1. Preserve all timestamp tags and bracketed markers at the start of lines EXACTLY intact (e.g. [0:08], [01:23], [Intro], [Verse 1], [Chorus], [Bridge], [Outro], etc.).
+2. Translate the sung lyrics into natural, poetic, rhyming, and rhythmic ${targetLanguage} that fits the original song tempo.
+3. Preserve the exact line-by-line structure and stanza breaks.
+4. Do NOT output markdown code blocks (no \`\`\`), no introduction, no conversational filler, and no notes. Output ONLY the translated lyric lines with their bracketed markers intact.
+
+Lyrics to translate:
+"""
+${rawLyrics}
+"""`;
+
+    const response = await ai.models.generateContent({
+      model: CONFIG.TEXT_MODEL,
+      contents: prompt,
+    });
+    logGenAiCall(CONFIG.TEXT_MODEL, prompt, {}, response);
+
+    let translated = response.text?.trim() || rawLyrics;
+    // Strip markdown code fences if present
+    if (translated.startsWith('```')) {
+      translated = translated.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+    }
+    return translated || rawLyrics;
+  } catch (err) {
+    console.error(`Failed to translate lyrics to ${targetLanguage}:`, err);
+    throw err;
+  }
+};
+
+
 

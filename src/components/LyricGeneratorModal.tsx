@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Icons } from '../../constants';
 import { generateLyricsAI } from '../services/genaiService';
+import { generateLyricsOpenAI, checkOpenAIStatus } from '../services/openaiService';
 
 interface LyricGeneratorModalProps {
   isOpen: boolean;
   onClose: () => void;
   onApplyLyrics: (lyrics: string) => void;
 }
+
+type AiEngine = 'openai_gpt4o' | 'openai_gpt4o_mini' | 'gemini';
 
 export const LyricGeneratorModal: React.FC<LyricGeneratorModalProps> = ({
   isOpen,
@@ -17,9 +20,23 @@ export const LyricGeneratorModal: React.FC<LyricGeneratorModalProps> = ({
   const [genre, setGenre] = useState('Pop');
   const [structure, setStructure] = useState<'Standard (Verse-Chorus)' | 'Extended (5min Multi-Part)' | 'Rap/Hip-Hop' | 'Electronic/EDM'>('Standard (Verse-Chorus)');
   const [language, setLanguage] = useState<'Deutsch' | 'English' | 'Spanisch'>('Deutsch');
+  const [aiEngine, setAiEngine] = useState<AiEngine>('openai_gpt4o');
+  const [isOpenAiConfigured, setIsOpenAiConfigured] = useState<boolean | null>(null);
   const [generatedLyrics, setGeneratedLyrics] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      checkOpenAIStatus().then(status => {
+        setIsOpenAiConfigured(status.configured);
+        // If OpenAI is not configured, default to Gemini, or vice versa
+        if (!status.configured) {
+          setAiEngine('gemini');
+        }
+      });
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -28,7 +45,14 @@ export const LyricGeneratorModal: React.FC<LyricGeneratorModalProps> = ({
     setIsLoading(true);
     setError(null);
     try {
-      const lyrics = await generateLyricsAI(topic.trim(), genre, structure, language);
+      let lyrics = '';
+      if (aiEngine === 'openai_gpt4o') {
+        lyrics = await generateLyricsOpenAI(topic.trim(), genre, structure, language, 'gpt-4o');
+      } else if (aiEngine === 'openai_gpt4o_mini') {
+        lyrics = await generateLyricsOpenAI(topic.trim(), genre, structure, language, 'gpt-4o-mini');
+      } else {
+        lyrics = await generateLyricsAI(topic.trim(), genre, structure, language);
+      }
       setGeneratedLyrics(lyrics);
     } catch (err: any) {
       setError(err?.message || 'Fehler bei der Textgenerierung. Bitte prüfe deinen API-Key.');
@@ -55,8 +79,13 @@ export const LyricGeneratorModal: React.FC<LyricGeneratorModalProps> = ({
               <Icons.Wand2 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-lg font-bold text-gray-900">A-Town KI Songtext-Studio</h3>
-              <p className="text-xs text-gray-500">Erstelle professionelle Verse & Refrains mit Struktur-Tags</p>
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-bold text-gray-900">A-Town KI Songtext-Studio</h3>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-50 text-purple-700 border border-purple-200 uppercase tracking-wider">
+                  OpenAI & Gemini
+                </span>
+              </div>
+              <p className="text-xs text-gray-500">Erstelle professionelle Verse, Hooks & Refrains mit Struktur-Tags</p>
             </div>
           </div>
           <button onClick={onClose} className="p-2 text-gray-400 hover:text-gray-700 rounded-full">
@@ -66,6 +95,73 @@ export const LyricGeneratorModal: React.FC<LyricGeneratorModalProps> = ({
 
         {/* Form Controls */}
         <div className="space-y-4 overflow-y-auto custom-scrollbar flex-1 pr-1">
+          {/* AI Model Selector */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-bold uppercase tracking-widest text-gray-400">
+                KI-Modell & Provider
+              </label>
+              {isOpenAiConfigured !== null && (
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  isOpenAiConfigured 
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
+                    : 'bg-amber-50 text-amber-700 border border-amber-200'
+                }`}>
+                  {isOpenAiConfigured ? '● OpenAI API bereit' : '○ OpenAI API Key noch nicht hinterlegt'}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setAiEngine('openai_gpt4o')}
+                className={`p-3 rounded-2xl border text-left transition-all ${
+                  aiEngine === 'openai_gpt4o'
+                    ? 'bg-purple-50/80 border-purple-300 ring-2 ring-purple-500/20 shadow-xs'
+                    : 'bg-gray-50/70 border-gray-200/80 hover:bg-gray-100/70'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs font-black text-gray-900">OpenAI GPT-4o</span>
+                  <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-purple-600 text-white">Studio</span>
+                </div>
+                <p className="text-[11px] text-gray-500 leading-tight">Beste Reime, Flow & Metrik</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAiEngine('openai_gpt4o_mini')}
+                className={`p-3 rounded-2xl border text-left transition-all ${
+                  aiEngine === 'openai_gpt4o_mini'
+                    ? 'bg-purple-50/80 border-purple-300 ring-2 ring-purple-500/20 shadow-xs'
+                    : 'bg-gray-50/70 border-gray-200/80 hover:bg-gray-100/70'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs font-black text-gray-900">OpenAI Mini</span>
+                  <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-blue-600 text-white">Schnell</span>
+                </div>
+                <p className="text-[11px] text-gray-500 leading-tight">Schnelle Hooks & Verse</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAiEngine('gemini')}
+                className={`p-3 rounded-2xl border text-left transition-all ${
+                  aiEngine === 'gemini'
+                    ? 'bg-purple-50/80 border-purple-300 ring-2 ring-purple-500/20 shadow-xs'
+                    : 'bg-gray-50/70 border-gray-200/80 hover:bg-gray-100/70'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs font-black text-gray-900">Gemini Flash</span>
+                  <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded bg-indigo-600 text-white">Standard</span>
+                </div>
+                <p className="text-[11px] text-gray-500 leading-tight">Google DeepMind Modell</p>
+              </button>
+            </div>
+          </div>
+
           <div>
             <label className="text-xs font-bold uppercase tracking-widest text-gray-400 block mb-1.5">
               Thema / Song-Idee
@@ -132,10 +228,10 @@ export const LyricGeneratorModal: React.FC<LyricGeneratorModalProps> = ({
             <button
               onClick={handleGenerate}
               disabled={isLoading || !topic.trim()}
-              className="flex items-center gap-2 px-6 py-2.5 bg-linear-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white rounded-2xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+              className="flex items-center gap-2 px-6 py-2.5 bg-linear-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white rounded-2xl text-xs font-bold shadow-md transition-all disabled:opacity-50 active:scale-95 cursor-pointer"
             >
               {isLoading ? <Icons.Loading className="w-4 h-4 animate-spin" /> : <Icons.Sparkles className="w-4 h-4" />}
-              <span>Songtext generieren</span>
+              <span>{isLoading ? 'Schreibe Songtext...' : 'Songtext generieren'}</span>
             </button>
           </div>
 

@@ -24,7 +24,13 @@ import {
   Playlist, 
   UserProfile, 
   ExampleSong,
-  StemType 
+  StemType,
+  MasteringPresetId,
+  MasteringProfileBlend,
+  VocalEffectsConfig,
+  VoiceReferenceSeed,
+  AudioExportFormat,
+  MoodColorTheme
 } from './types';
 import { Icons, PROMPT_HELPER_CONFIG, EXAMPLE_SONGS } from './constants';
 import { CONFIG } from './src/config';
@@ -33,6 +39,7 @@ import { createAudioUrlFromBase64 } from './src/utils/audioUtils';
 import { cleanLyricsForDisplay } from './src/utils/lyricsUtils';
 import { handleDownloadVideo } from './src/utils/videoUtils';
 import { parseModelOutput, generateSongTitle, generateCoverArt, enhancePromptAI } from './src/services/genaiService';
+import { enhancePromptOpenAI } from './src/services/openaiService';
 import { getRandomItem } from './src/utils/helpers';
 import { PromptBuilder, HelperSection } from './src/components/PromptBuilder';
 import { PromptDrawer } from './src/components/PromptDrawer';
@@ -41,9 +48,21 @@ import { UserProfileModal } from './src/components/UserProfileModal';
 import { PlaylistsModal } from './src/components/PlaylistsModal';
 import { AddToPlaylistModal } from './src/components/AddToPlaylistModal';
 import { LyricGeneratorModal } from './src/components/LyricGeneratorModal';
+import { OpenAIAssistantModal } from './src/components/OpenAIAssistantModal';
 import { KaraokeLyricsDisplay } from './src/components/KaraokeLyricsDisplay';
 import { KaraokeModal } from './src/components/KaraokeModal';
+import { ShareModal } from './src/components/ShareModal';
 import SongCard from './src/components/SongCard';
+import { MasteringProfileSection } from './src/components/MasteringProfileSection';
+import { VoiceReferenceSection } from './src/components/VoiceReferenceSection';
+import { ShivaCoreToolchainView } from './src/components/toolchain/ShivaCoreToolchainView';
+import { AuroraMusicStudioDAW } from './src/components/daw/AuroraMusicStudioDAW';
+import { AuroraSongTextGenerator } from './src/components/lyrics/AuroraSongTextGenerator';
+import { AuroraGenerationHashModal } from './src/components/atc/AuroraGenerationHashModal';
+import { GlobusSoftwareWikiView } from './src/components/wiki/GlobusSoftwareWikiView';
+import { exportTracksToZip, BulkExportProgress } from './src/utils/zipExport';
+import { detectMoodThemeFromTags, getCardGradientForTrack } from './src/utils/moodThemes';
+import { audioMasteringEngine, detectSmartMixForTrack, calculateBlendedEQ, MASTERING_PRESETS } from './src/utils/masteringEngine';
 
 const DEFAULT_PLAYLISTS: Playlist[] = [
   {
@@ -128,6 +147,42 @@ const App: React.FC = () => {
   const [musicalKey, setMusicalKey] = useState<string>('A Minor');
   const [isEnhancingStyle, setIsEnhancingStyle] = useState(false);
 
+  // Mastering Profiles & Hybrid Blend
+  const [selectedMasteringPreset, setSelectedMasteringPreset] = useState<MasteringPresetId>('club_punch');
+  const [masteringBlend, setMasteringBlend] = useState<MasteringProfileBlend>({
+    profileA: 'club_punch',
+    profileB: 'vintage_vinyl',
+    ratio: 50
+  });
+  const [isBlendMode, setIsBlendMode] = useState(false);
+
+  // Voice Reference Seed & Vocal Processor
+  const [voiceSeed, setVoiceSeed] = useState<VoiceReferenceSeed | null>(null);
+  const [vocalEffects, setVocalEffects] = useState<VocalEffectsConfig>({
+    reverbTail: true,
+    studioCompression: true,
+    vocalDoubler: false,
+    pitchCorrection: true
+  });
+
+  // Export Audio Format (WAV, MP3, FLAC)
+  const [exportFormat, setExportFormat] = useState<AudioExportFormat>('WAV');
+
+  // Bulk Download Selection
+  const [selectedTrackIds, setSelectedTrackIds] = useState<string[]>([]);
+  const [isBulkExporting, setIsBulkExporting] = useState(false);
+  const [bulkExportProgress, setBulkExportProgress] = useState<BulkExportProgress | null>(null);
+
+  // Auto-Draft State
+  const [draftLastSavedTime, setDraftLastSavedTime] = useState<string | null>(null);
+  const [hasStoredDraft, setHasStoredDraft] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem('atown_custom_draft'));
+    } catch {
+      return false;
+    }
+  });
+
   // Generation & Results
   const [gen, setGen] = useState<GenerationState>({ results: [] });
   const [isResultPlaying, setIsResultPlaying] = useState<string | null>(null);
@@ -149,6 +204,9 @@ const App: React.FC = () => {
 
   const [dislikedSongIds, setDislikedSongIds] = useState<string[]>([]);
 
+  // Top-Level Studio Workspace: 'composer' | 'lyrics' | 'daw' | 'toolchain' | 'wiki'
+  const [studioView, setStudioView] = useState<'composer' | 'lyrics' | 'daw' | 'toolchain' | 'wiki'>('composer');
+
   // Persistent Player & Playlists State
   const [currentlyPlayingTrack, setCurrentlyPlayingTrack] = useState<SongResult | ExampleSong | null>(null);
   const [playbackCurrentTime, setPlaybackCurrentTime] = useState<number>(0);
@@ -161,10 +219,16 @@ const App: React.FC = () => {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isPlaylistsOpen, setIsPlaylistsOpen] = useState(false);
   const [isLyricGenOpen, setIsLyricGenOpen] = useState(false);
+  const [isOpenAiAssistantOpen, setIsOpenAiAssistantOpen] = useState(false);
   const [isKaraokeModalOpen, setIsKaraokeModalOpen] = useState(false);
   const [karaokeModalTrack, setKaraokeModalTrack] = useState<SongResult | ExampleSong | null>(null);
   const [lyricsViewMode, setLyricsViewMode] = useState<Record<string, 'karaoke' | 'raw'>>({});
   const [addToPlaylistTarget, setAddToPlaylistTarget] = useState<SongResult | ExampleSong | null>(null);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [shareModalTrack, setShareModalTrack] = useState<SongResult | ExampleSong | null>(null);
+  const [copiedDeepLinkId, setCopiedDeepLinkId] = useState<string | null>(null);
+  const [sharedTrackNotice, setSharedTrackNotice] = useState<string | null>(null);
+  const [isGenerationHashModalOpen, setIsGenerationHashModalOpen] = useState(false);
 
   // User Profile
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
@@ -239,6 +303,196 @@ const App: React.FC = () => {
       localStorage.setItem('atown_saved_prompts', JSON.stringify(savedPrompts));
     } catch (e) { console.error(e); }
   }, [savedPrompts]);
+
+  // Ingest Shared Deep Link Parameters on mount
+  useEffect(() => {
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const shareTrackId = urlParams.get('share_track') || urlParams.get('track');
+      const shareTitle = urlParams.get('title');
+      if (shareTrackId || shareTitle) {
+        const existingExample = EXAMPLE_SONGS.find(s => s.id === shareTrackId);
+        if (existingExample) {
+          setCurrentlyPlayingTrack(existingExample);
+          setSharedTrackNotice(`Geteilter Track geladen: "${existingExample.title}"`);
+        } else if (shareTitle) {
+          const tags = urlParams.get('tags') ? urlParams.get('tags')!.split(',') : ['AI Masterpiece', 'A-Town'];
+          const promptFromUrl = urlParams.get('prompt') || '';
+          const bpmFromUrl = urlParams.get('bpm') ? Number(urlParams.get('bpm')) : 128;
+          const keyFromUrl = urlParams.get('key') || 'C Minor';
+          const sharedSong: SongResult = {
+            id: shareTrackId || `shared-${Date.now()}`,
+            title: shareTitle,
+            lyrics: promptFromUrl ? `[Intro]\n${promptFromUrl}\n\n[Chorus]\nShared Masterpiece aus dem A-Town Musik Studio\n` : '[Instrumental Track]',
+            metadata: `BPM: ${bpmFromUrl} | Key: ${keyFromUrl} | Style: ${tags.join(', ')}`,
+            fullPrompt: promptFromUrl || `Shared Track: ${shareTitle}`,
+            originalPrompt: promptFromUrl || `Shared Track: ${shareTitle}`,
+            originalDuration: 'Standard (2m)',
+            originalLyricsOption: 'Auto',
+            error: null,
+            duration: 'Standard (2m)',
+            timestamp: new Date(),
+            isExpanded: false,
+            styleTags: tags,
+            bpm: bpmFromUrl,
+            musicalKey: keyFromUrl,
+            status: 'completed',
+            coverImageUrl: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500&q=80',
+            audioUrl: 'https://cdn.freesound.org/previews/511/511394_11005886-lq.mp3',
+            logs: ['[Shared Deep Link] Track erfolgreich aus Deep Link URL geladen.'],
+            stemVocalsUrl: 'https://cdn.freesound.org/previews/511/511394_11005886-lq.mp3',
+            stemInstrumentalUrl: 'https://cdn.freesound.org/previews/511/511394_11005886-lq.mp3'
+          };
+          setGen(prev => ({ results: [sharedSong, ...prev.results] }));
+          setCurrentlyPlayingTrack(sharedSong);
+          setSharedTrackNotice(`Geteilter Song erfolgreich geladen: "${shareTitle}"`);
+        }
+      }
+    } catch (e) {
+      console.error('Failed to parse share parameters from URL', e);
+    }
+  }, []);
+
+  // Auto-Draft Persistence for Custom Mode
+  useEffect(() => {
+    if (composerMode !== 'custom') return;
+    const timer = setTimeout(() => {
+      try {
+        const draftPayload = {
+          customTitle,
+          customStyle,
+          customLyrics,
+          bpm,
+          musicalKey,
+          duration,
+          isInstrumentalOnly,
+          selectedMasteringPreset,
+          masteringBlend,
+          isBlendMode,
+          exportFormat,
+          vocalEffects,
+          timestamp: Date.now()
+        };
+        localStorage.setItem('atown_custom_draft', JSON.stringify(draftPayload));
+        setDraftLastSavedTime(new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }));
+        setHasStoredDraft(true);
+      } catch (err) {
+        console.warn("Could not save auto-draft:", err);
+      }
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [
+    customTitle,
+    customStyle,
+    customLyrics,
+    bpm,
+    musicalKey,
+    duration,
+    isInstrumentalOnly,
+    selectedMasteringPreset,
+    masteringBlend,
+    isBlendMode,
+    exportFormat,
+    vocalEffects,
+    composerMode
+  ]);
+
+  const handleRestoreDraft = () => {
+    try {
+      const cached = localStorage.getItem('atown_custom_draft');
+      if (!cached) return;
+      const data = JSON.parse(cached);
+      if (data.customTitle !== undefined) setCustomTitle(data.customTitle);
+      if (data.customStyle !== undefined) setCustomStyle(data.customStyle);
+      if (data.customLyrics !== undefined) setCustomLyrics(data.customLyrics);
+      if (data.bpm !== undefined) setBpm(data.bpm);
+      if (data.musicalKey !== undefined) setMusicalKey(data.musicalKey);
+      if (data.duration !== undefined) setDuration(data.duration);
+      if (data.isInstrumentalOnly !== undefined) setIsInstrumentalOnly(data.isInstrumentalOnly);
+      if (data.selectedMasteringPreset !== undefined) setSelectedMasteringPreset(data.selectedMasteringPreset);
+      if (data.masteringBlend !== undefined) setMasteringBlend(data.masteringBlend);
+      if (data.isBlendMode !== undefined) setIsBlendMode(data.isBlendMode);
+      if (data.exportFormat !== undefined) setExportFormat(data.exportFormat);
+      if (data.vocalEffects !== undefined) setVocalEffects(data.vocalEffects);
+    } catch (err) {
+      console.error("Failed to restore draft:", err);
+    }
+  };
+
+  // Bulk Download Selection Handlers
+  const handleToggleTrackSelection = (id: string) => {
+    setSelectedTrackIds(prev => 
+      prev.includes(id) ? prev.filter(tId => tId !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllTracks = () => {
+    if (selectedTrackIds.length === gen.results.length) {
+      setSelectedTrackIds([]);
+    } else {
+      setSelectedTrackIds(gen.results.map(r => r.id));
+    }
+  };
+
+  const handleBulkDownloadZip = async () => {
+    const selectedTracks = gen.results.filter(r => selectedTrackIds.includes(r.id));
+    if (selectedTracks.length === 0) return;
+
+    setIsBulkExporting(true);
+    setBulkExportProgress({
+      currentTrackIndex: 0,
+      totalTracks: selectedTracks.length,
+      currentTrackName: 'Vorbereitung...',
+      percent: 0
+    });
+
+    try {
+      await exportTracksToZip(selectedTracks, (progress) => {
+        setBulkExportProgress(progress);
+      });
+    } catch (err) {
+      console.error("Bulk export failed:", err);
+      alert("Fehler beim Erstellen des ZIP-Archivs.");
+    } finally {
+      setIsBulkExporting(false);
+      setBulkExportProgress(null);
+    }
+  };
+
+  // Smart Mix & DSP Mastering Handlers
+  const handleToggleSmartMix = (track: SongResult) => {
+    const isNowApplied = !track.smartMixApplied;
+    const detected = detectSmartMixForTrack(track.styleTags || [], track.originalPrompt || track.lyrics);
+    
+    updateResult(track.id, r => ({
+      ...r,
+      smartMixApplied: isNowApplied,
+      smartMixPreset: detected.recommendedPreset,
+      smartMixPreviewActive: isNowApplied
+    }));
+
+    const audioEl = document.getElementById(`audio-${track.id}`) as HTMLAudioElement;
+    if (audioEl) {
+      audioMasteringEngine.attachToAudioElement(audioEl, track.id);
+      audioMasteringEngine.setMasteringActive(track.id, isNowApplied, detected.recommendedBlend);
+    }
+  };
+
+  const handleToggleSmartMixPreview = (track: SongResult) => {
+    const nextPreviewState = !track.smartMixPreviewActive;
+    const detected = detectSmartMixForTrack(track.styleTags || [], track.originalPrompt || track.lyrics);
+    
+    updateResult(track.id, r => ({
+      ...r,
+      smartMixPreviewActive: nextPreviewState
+    }));
+
+    const audioEl = document.getElementById(`audio-${track.id}`) as HTMLAudioElement;
+    if (audioEl) {
+      audioMasteringEngine.attachToAudioElement(audioEl, track.id);
+      audioMasteringEngine.setMasteringActive(track.id, nextPreviewState, detected.recommendedBlend);
+    }
+  };
 
   useEffect(() => {
     if (promptTextareaRef.current) {
@@ -328,7 +582,13 @@ const App: React.FC = () => {
     if (!customStyle.trim()) return;
     setIsEnhancingStyle(true);
     try {
-      const enhanced = await enhancePromptAI(customStyle, 'custom');
+      let enhanced = '';
+      try {
+        enhanced = await enhancePromptAI(customStyle, 'custom');
+      } catch (geminiErr) {
+        console.warn('Gemini style enhance failed, trying OpenAI...', geminiErr);
+        enhanced = await enhancePromptOpenAI(customStyle, 'custom');
+      }
       setCustomStyle(enhanced);
     } catch (e) {
       console.error(e);
@@ -714,7 +974,12 @@ const App: React.FC = () => {
       bpm: bpm,
       musicalKey: musicalKey,
       mode: composerMode,
-      styleTags: customStyle.split(',').map(s => s.trim()).filter(Boolean)
+      styleTags: customStyle.split(',').map(s => s.trim()).filter(Boolean),
+      masteringPreset: selectedMasteringPreset,
+      masteringBlend: isBlendMode ? masteringBlend : undefined,
+      exportFormat: exportFormat,
+      voiceReferenceUsed: Boolean(voiceSeed),
+      vocalEffects: voiceSeed ? { ...vocalEffects } : undefined
     };
 
     setGen(prev => ({ results: [newResult, ...prev.results.map(r => ({ ...r, isExpanded: false }))] }));
@@ -760,15 +1025,37 @@ const App: React.FC = () => {
         durationDirective = 'a complete 2-minute radio edit track (2:00 minutes)';
       }
 
-      const promptText = `Generate ${durationDirective}.${continuationPart}${contextPart} ${lyricInstruction}.`;
+      let voiceDirective = '';
+      if (voiceSeed && activeLyricsOption !== 'Instrumental') {
+        const activeEffects = [
+          vocalEffects.reverbTail ? 'reverb tail' : '',
+          vocalEffects.studioCompression ? 'studio compression' : '',
+          vocalEffects.vocalDoubler ? 'vocal doubler' : '',
+          vocalEffects.pitchCorrection ? 'pitch correction auto-tune' : ''
+        ].filter(Boolean).join(', ');
+        voiceDirective = `\nVOCAL STYLE REFERENCE SEED: An audio snippet of the user's voice is supplied as an audio prompt for content-guided vocal style transfer. Emulate and transfer this vocal timbre, pitch character, and identity for the sung vocals. Applied Vocal DSP: ${activeEffects || 'standard studio mix'}.`;
+      }
+
+      const masteringDirective = isBlendMode
+        ? `\nMastering Signature Blend: ${calculateBlendedEQ(masteringBlend).label} (blended EQ frequency response and dynamics).`
+        : `\nMastering Preset: ${MASTERING_PRESETS[selectedMasteringPreset]?.name || selectedMasteringPreset} (${MASTERING_PRESETS[selectedMasteringPreset]?.badge || ''}).`;
+
+      const promptText = `Generate ${durationDirective}.${continuationPart}${contextPart} ${lyricInstruction}.${voiceDirective}${masteringDirective}`;
       updateResult(newId, r => ({ ...r, fullPrompt: promptText }));
       
-      const contents: any = selectedImages.length > 0 ? { 
-        parts: [
-          { text: promptText }, 
-          ...selectedImages.map(img => ({ inlineData: { data: img.data, mimeType: img.mimeType } }))
-        ] 
-      } : promptText;
+      const parts: any[] = [{ text: promptText }];
+      if (selectedImages.length > 0) {
+        parts.push(...selectedImages.map(img => ({ inlineData: { data: img.data, mimeType: img.mimeType } })));
+      }
+      if (voiceSeed && voiceSeed.base64Data && activeLyricsOption !== 'Instrumental') {
+        parts.push({
+          inlineData: {
+            data: voiceSeed.base64Data,
+            mimeType: voiceSeed.mimeType || 'audio/wav'
+          }
+        });
+      }
+      const contents: any = parts.length > 1 ? { parts } : promptText;
 
       const responseStream = await ai.models.generateContentStream({ 
         model: modelId, 
@@ -839,9 +1126,10 @@ const App: React.FC = () => {
 
   const handleDownload = (result: SongResult) => {
     if (!result.audioUrl) return;
+    const format = (result.exportFormat || exportFormat || 'WAV').toLowerCase();
     const link = document.createElement('a'); 
     link.href = result.audioUrl; 
-    link.download = `${result.title || 'A-Town-Track'}.wav`; 
+    link.download = `${result.title || 'A-Town-Track'}.${format}`; 
     link.click();
   };
 
@@ -861,13 +1149,77 @@ const App: React.FC = () => {
     );
   };
 
+  const generateDeepLinkForTrack = (track: SongResult | ExampleSong): string => {
+    const baseUrl = window.location.origin + window.location.pathname;
+    const params = new URLSearchParams();
+    params.set('share_track', track.id);
+    if (track.title) params.set('title', track.title);
+    if ('styleTags' in track && track.styleTags?.length) {
+      params.set('tags', track.styleTags.join(','));
+    } else if ('tags' in track && track.tags?.length) {
+      params.set('tags', track.tags.join(','));
+    }
+    if ('bpm' in track && track.bpm) params.set('bpm', String(track.bpm));
+    if ('musicalKey' in track && track.musicalKey) params.set('key', track.musicalKey);
+    if ('prompt' in track && track.prompt) {
+      params.set('prompt', track.prompt.substring(0, 150));
+    }
+    return `${baseUrl}?${params.toString()}`;
+  };
+
+  const handleOpenShareModal = (track: SongResult | ExampleSong) => {
+    setShareModalTrack(track);
+    setIsShareModalOpen(true);
+  };
+
+  const handleQuickShareX = (track: SongResult | ExampleSong, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const link = generateDeepLinkForTrack(track);
+    const title = track.title || 'A-Town Master Track';
+    const text = `🎵 Höre dir meinen Song "${title}" an, produziert im A-Town Musik Studio! 🎶`;
+    const url = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(link)}&hashtags=ATownMusikStudio,AIMusic,MusicProduction`;
+    window.open(url, '_blank', 'width=600,height=500,scrollbars=yes,resizable=yes');
+  };
+
+  const handleQuickShareFacebook = (track: SongResult | ExampleSong, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const link = generateDeepLinkForTrack(track);
+    const title = track.title || 'A-Town Master Track';
+    const text = `🎵 Höre dir meinen Song "${title}" an, produziert im A-Town Musik Studio!`;
+    const url = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(link)}&quote=${encodeURIComponent(text)}`;
+    window.open(url, '_blank', 'width=600,height=500,scrollbars=yes,resizable=yes');
+  };
+
+  const handleQuickCopyDeepLink = (track: SongResult | ExampleSong, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const link = generateDeepLinkForTrack(track);
+    navigator.clipboard.writeText(link);
+    setCopiedDeepLinkId(track.id);
+    setTimeout(() => setCopiedDeepLinkId(null), 3000);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => { 
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') handleGenerate(); 
   };
 
+  // AI-Mood-Adaptive Theme Detection from most recent track or currently playing
+  const activeTrack = currentlyPlayingTrack || (gen.results.length > 0 ? gen.results[0] : null);
+  const activeTrackTags = activeTrack 
+    ? ('tags' in activeTrack && Array.isArray(activeTrack.tags) ? activeTrack.tags : (('styleTags' in activeTrack && activeTrack.styleTags) ? activeTrack.styleTags : [])) 
+    : [];
+  const activeTrackContext = activeTrack 
+    ? ((activeTrack.title || '') + ' ' + ('prompt' in activeTrack ? activeTrack.prompt : (activeTrack.originalPrompt || '')))
+    : '';
+  const currentMoodTheme = detectMoodThemeFromTags(activeTrackTags, activeTrackContext);
+
   return (
-    <div className="min-h-screen flex flex-col pb-32 overflow-x-hidden bg-[#fafafc]" onClick={() => setActiveSelector(null)}>
+    <div className="min-h-screen flex flex-col pb-32 overflow-x-hidden bg-[#fafafc] relative transition-colors duration-700" onClick={() => setActiveSelector(null)}>
       
+      {/* AI-Mood-Adaptive Ambient Backdrop Lighting */}
+      <div 
+        className={`fixed inset-x-0 top-0 h-96 bg-gradient-to-b ${currentMoodTheme.gradientClass} pointer-events-none transition-all duration-1000 z-0 opacity-70`} 
+      />
+
       {/* Top Main Navigation Bar */}
       <nav className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-gray-200/60 h-16 flex items-center px-4 md:px-8 justify-between shadow-2xs">
         {/* Brand Logo */}
@@ -882,6 +1234,13 @@ const App: React.FC = () => {
             </div>
             <p className="text-[10px] text-gray-400 font-medium hidden sm:block">AI Music Generation & Stem Studio</p>
           </div>
+        </div>
+
+        {/* Center: AI-Mood Indicator */}
+        <div className="hidden lg:flex items-center gap-2 px-3.5 py-1.5 bg-white/80 backdrop-blur border border-gray-200/80 rounded-full shadow-2xs text-xs font-semibold">
+          <span className={`w-2 h-2 rounded-full ${currentMoodTheme.accentBgClass} animate-pulse`} />
+          <span className="text-gray-400 font-medium">AI-Mood:</span>
+          <span className={`font-bold ${currentMoodTheme.textClass}`}>{currentMoodTheme.name.split('&')[0].trim()}</span>
         </div>
 
         {/* Center / Right Action Controls */}
@@ -947,6 +1306,28 @@ const App: React.FC = () => {
       {/* Main Container */}
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 pt-8 pb-16">
         
+        {/* Shared Track Deep Link Alert Banner */}
+        {sharedTrackNotice && (
+          <div className="mb-6 p-4 bg-sky-50 border border-sky-200 rounded-3xl flex items-center justify-between gap-4 animate-in fade-in slide-in-from-top-4 shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-sky-600 text-white flex items-center justify-center shadow-md shadow-sky-500/20">
+                <Icons.Share2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-xs font-black text-sky-950 uppercase tracking-wider">Geteilter Track Empfangen</h4>
+                <p className="text-xs text-sky-800 font-medium">{sharedTrackNotice}</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setSharedTrackNotice(null)}
+              className="p-2 rounded-xl hover:bg-sky-100 text-sky-600 hover:text-sky-900 transition-colors"
+              title="Schließen"
+            >
+              <Icons.X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Studio Hero Header */}
         <section className="text-center mb-8 space-y-2">
           <div className="inline-flex items-center gap-2 px-3 py-1 bg-blue-50 border border-blue-200/60 rounded-full text-blue-700 text-xs font-bold tracking-wide uppercase">
@@ -961,6 +1342,156 @@ const App: React.FC = () => {
           </p>
         </section>
 
+        {/* Top-Level Workspace Switcher: Composer vs Lyrics AI vs Aurora DAW vs ShivaCore Toolchain */}
+        <div className="flex items-center justify-center gap-2 mb-8">
+          <div className="bg-white/90 backdrop-blur p-1.5 rounded-2xl border border-gray-200/90 shadow-sm flex items-center gap-1.5 flex-wrap justify-center">
+            <button
+              onClick={() => setStudioView('composer')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                studioView === 'composer'
+                  ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20 ring-1 ring-blue-600'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100/80'
+              }`}
+            >
+              <Icons.Music className="w-4 h-4" />
+              <span>Studio Composer</span>
+            </button>
+
+            <button
+              onClick={() => setStudioView('lyrics')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                studioView === 'lyrics'
+                  ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-600/25 ring-2 ring-purple-500'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100/80'
+              }`}
+            >
+              <Icons.Sparkles className="w-4 h-4 text-purple-300" />
+              <span>Song Text Generator</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-purple-500/20 text-purple-600">
+                v1.0 Metrik
+              </span>
+            </button>
+
+            <button
+              onClick={() => setStudioView('daw')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                studioView === 'daw'
+                  ? 'bg-slate-900 text-white shadow-md shadow-slate-900/30 ring-2 ring-slate-700'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100/80'
+              }`}
+            >
+              <Icons.Sliders className="w-4 h-4 text-emerald-400" />
+              <span>Aurora DAW</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-emerald-500/20 text-emerald-400">
+                Multi-Track
+              </span>
+            </button>
+
+            <button
+              onClick={() => setStudioView('toolchain')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                studioView === 'toolchain'
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-600'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100/80'
+              }`}
+            >
+              <Icons.Sparkles className="w-4 h-4 text-purple-300" />
+              <span>ShivaCore Toolchain</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-purple-100 text-purple-700">
+                10-Stufen & ATC
+              </span>
+            </button>
+
+            <button
+              onClick={() => setStudioView('wiki')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                studioView === 'wiki'
+                  ? 'bg-linear-to-r from-cyan-600 to-blue-600 text-white shadow-md shadow-cyan-600/30 ring-2 ring-cyan-500'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100/80'
+              }`}
+            >
+              <span>📚</span>
+              <span>Software Wiki</span>
+              <span className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase ${studioView === 'wiki' ? 'bg-white/20 text-white' : 'bg-cyan-100 text-cyan-800'}`}>
+                v1.0 CMDB
+              </span>
+            </button>
+
+            <button
+              onClick={() => setIsGenerationHashModalOpen(true)}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer bg-slate-900 text-cyan-300 hover:bg-slate-800 border border-cyan-500/40 shadow-sm"
+              title="Aurora Generation Hash v1.0 (ATC-CIS Content Identity Standard)"
+            >
+              <span>🔐</span>
+              <span>Gen Hash v1.0</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-cyan-500/20 text-cyan-300">
+                ATC-CIS
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* View: Aurora Song Text Generator v1.0 */}
+        {studioView === 'lyrics' && (
+          <div className="mb-12">
+            <AuroraSongTextGenerator
+              onApplyLyricsToStudio={(lyrics) => {
+                setCustomLyrics(lyrics);
+                setLyricsOption('Custom');
+                setStudioView('composer');
+              }}
+              onSendToDaw={() => setStudioView('daw')}
+              onSendToVocalAi={() => setStudioView('daw')}
+              onRegisterAtc={() => setStudioView('toolchain')}
+            />
+          </div>
+        )}
+
+        {/* View: Aurora Music Studio DAW */}
+        {studioView === 'daw' && (
+          <div className="mb-12">
+            <AuroraMusicStudioDAW
+              initialSongTitle={gen.results.find(r => r.status === 'completed')?.title || 'Cyberpunk Skyline (Aurora Mix)'}
+              initialBpm={typeof gen.results.find(r => r.bpm)?.bpm === 'number' ? Number(gen.results.find(r => r.bpm)?.bpm) : 140}
+              onExportToAtc={() => setStudioView('toolchain')}
+              onOpenWiki={() => setStudioView('wiki')}
+            />
+          </div>
+        )}
+
+        {/* View: ShivaCore 10-Stufen Toolchain */}
+        {studioView === 'toolchain' && (
+          <div className="mb-12">
+            <ShivaCoreToolchainView
+              onLoadSongIntoDaw={() => setStudioView('daw')}
+              onApplyLyricsToComposer={(lyrics) => {
+                setCustomLyrics(lyrics);
+                setLyricsOption('Custom');
+                setStudioView('composer');
+              }}
+              onApplyStyleToComposer={(style) => {
+                setCustomStyle(style);
+                setComposerMode('custom');
+                setStudioView('composer');
+              }}
+            />
+          </div>
+        )}
+
+        {/* View: Globus Software Wiki v1.0 & CMDB */}
+        {studioView === 'wiki' && (
+          <div className="mb-12">
+            <GlobusSoftwareWikiView
+              onOpenDaw={() => setStudioView('daw')}
+              onOpenLyrics={() => setStudioView('lyrics')}
+              onOpenToolchain={() => setStudioView('toolchain')}
+            />
+          </div>
+        )}
+
+        {/* View: Studio Composer (Default) */}
+        {studioView === 'composer' && (
+          <>
         {/* Composer Studio Workstation */}
         <section className="bg-white rounded-[36px] p-6 sm:p-10 card-shadow border border-gray-200/80 mb-12 relative z-10">
           
@@ -1014,13 +1545,42 @@ const App: React.FC = () => {
 
             <div className="flex items-center gap-3">
               {composerMode === 'custom' && (
-                <button
-                  onClick={() => setIsLyricGenOpen(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-linear-to-r from-purple-50 to-pink-50 hover:from-purple-100 hover:to-pink-100 border border-purple-200 text-purple-700 text-xs font-bold shadow-2xs transition-all active:scale-95"
-                >
-                  <Icons.Wand2 className="w-3.5 h-3.5 text-purple-600" />
-                  <span>✨ KI-Songtext schreiben</span>
-                </button>
+                <>
+                  {/* Auto-Draft Status & Restore */}
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 border border-gray-200/80 rounded-xl text-[11px] font-medium text-gray-500 shadow-2xs">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>
+                      {draftLastSavedTime ? `Entwurf gespeichert (${draftLastSavedTime})` : 'Auto-Draft aktiv'}
+                    </span>
+                    {hasStoredDraft && (
+                      <button
+                        type="button"
+                        onClick={handleRestoreDraft}
+                        className="ml-1 text-blue-600 hover:text-blue-800 font-bold hover:underline"
+                        title="Gespeicherten Entwurf wiederherstellen"
+                      >
+                        Laden
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    onClick={() => setIsLyricGenOpen(true)}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-linear-to-r from-purple-50 to-pink-50 hover:from-purple-100 hover:to-pink-100 border border-purple-200 text-purple-700 text-xs font-bold shadow-2xs transition-all active:scale-95"
+                  >
+                    <Icons.Wand2 className="w-3.5 h-3.5 text-purple-600" />
+                    <span>✨ KI-Songtext schreiben</span>
+                  </button>
+
+                  <button
+                    onClick={() => setIsOpenAiAssistantOpen(true)}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-linear-to-r from-emerald-50 to-teal-50 hover:from-emerald-100 hover:to-teal-100 border border-emerald-200 text-emerald-800 text-xs font-bold shadow-2xs transition-all active:scale-95"
+                    title="OpenAI Hit-Konzepte & Prompt-Optimizer"
+                  >
+                    <Icons.Bot className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>OpenAI Hitmaker</span>
+                  </button>
+                </>
               )}
               <button
                 onClick={handleFeelingLucky}
@@ -1147,8 +1707,8 @@ const App: React.FC = () => {
                 </div>
               </div>
 
-              {/* Advanced Audio Controls: Duration, BPM & Key */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-gray-100">
+              {/* Advanced Audio Controls: Duration, BPM, Key & File Format */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2 border-t border-gray-100">
                 {/* Duration */}
                 <div>
                   <label className="text-xs font-bold uppercase tracking-widest text-gray-400 block mb-1.5">Song-Länge</label>
@@ -1196,7 +1756,42 @@ const App: React.FC = () => {
                     <option value="F Major">F Major (Warm / R&B)</option>
                   </select>
                 </div>
+
+                {/* File Format Selector */}
+                <div>
+                  <label className="text-xs font-bold uppercase tracking-widest text-gray-400 block mb-1.5">
+                    Audio Export-Format
+                  </label>
+                  <select
+                    value={exportFormat}
+                    onChange={(e) => setExportFormat(e.target.value as AudioExportFormat)}
+                    className="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-800"
+                  >
+                    <option value="WAV">WAV (24-bit Lossless Studio)</option>
+                    <option value="MP3">MP3 (320 kbps Streaming)</option>
+                    <option value="FLAC">FLAC (Lossless Hi-Res)</option>
+                  </select>
+                </div>
               </div>
+
+              {/* Mastering Profile Selector & Multi-Profile Blend */}
+              <MasteringProfileSection
+                selectedPreset={selectedMasteringPreset}
+                onSelectPreset={setSelectedMasteringPreset}
+                blend={masteringBlend}
+                onChangeBlend={setMasteringBlend}
+                isBlendMode={isBlendMode}
+                onToggleBlendMode={setIsBlendMode}
+              />
+
+              {/* Voice Reference Seed & Vocal Processor */}
+              <VoiceReferenceSection
+                voiceSeed={voiceSeed}
+                onSetVoiceSeed={setVoiceSeed}
+                vocalEffects={vocalEffects}
+                onChangeVocalEffects={setVocalEffects}
+                isInstrumentalOnly={isInstrumentalOnly}
+              />
 
             </div>
           ) : (
@@ -1328,12 +1923,45 @@ const App: React.FC = () => {
         {/* Generated Songs Gallery & Results */}
         {gen.results.length > 0 && (
           <div className="space-y-6 mb-16">
-            <div className="flex items-center justify-between border-b border-gray-200/60 pb-4">
-              <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between border-b border-gray-200/60 pb-4 flex-wrap gap-3">
+              <div className="flex items-center gap-3">
                 <div className="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse"></div>
                 <h3 className="text-lg font-bold text-gray-900 tracking-tight">Studio Ergebnisse ({gen.results.length})</h3>
+                {selectedTrackIds.length > 0 && (
+                  <span className="px-2.5 py-0.5 bg-blue-100 text-blue-700 text-xs font-bold rounded-full">
+                    {selectedTrackIds.length} ausgewählt
+                  </span>
+                )}
               </div>
-              <span className="text-xs text-gray-400 font-medium">Neueste Songs zuerst</span>
+
+              {/* Bulk Actions Header */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSelectAllTracks}
+                  className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-xl text-xs font-bold text-gray-700 transition-all active:scale-95"
+                >
+                  {selectedTrackIds.length === gen.results.length ? 'Auswahl aufheben' : 'Alle auswählen'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBulkDownloadZip}
+                  disabled={selectedTrackIds.length === 0 || isBulkExporting}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 bg-linear-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 disabled:opacity-40 text-white rounded-xl text-xs font-bold shadow-2xs transition-all active:scale-95"
+                >
+                  {isBulkExporting ? (
+                    <Icons.Loading className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Icons.Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isBulkExporting 
+                      ? `ZIP Export (${bulkExportProgress?.percent || 0}%)` 
+                      : `Download (${selectedTrackIds.length || 0}) als ZIP`}
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-6">
@@ -1344,9 +1972,15 @@ const App: React.FC = () => {
                 const isFailed = result.status === 'error';
                 const isLiked = likedSongIds.includes(result.id);
                 const isDisliked = dislikedSongIds.includes(result.id);
+                const isSelected = selectedTrackIds.includes(result.id);
+                const cardGradient = getCardGradientForTrack(result.styleTags || [], result.originalPrompt || result.lyrics);
 
                 return (
-                  <div key={result.id} className="group relative bg-white border border-gray-200/70 rounded-[36px] overflow-hidden shadow-lg transition-all">
+                  <div 
+                    key={result.id} 
+                    className="group relative border border-gray-200/70 rounded-[36px] overflow-hidden shadow-lg transition-all duration-500"
+                    style={{ background: cardGradient }}
+                  >
                     
                     {/* Background Blur Art */}
                     {result.coverImageUrl && (
@@ -1356,12 +1990,26 @@ const App: React.FC = () => {
                       />
                     )}
 
-                    <div className="p-6 md:p-8 space-y-6">
+                    <div className="p-6 md:p-8 space-y-6 relative z-10">
                       
                       {/* Top Header Card */}
                       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                         
                         <div className="flex items-center gap-4 min-w-0">
+                          {/* Track Checkbox for Bulk Download */}
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTrackSelection(result.id)}
+                            className={`w-7 h-7 rounded-xl border flex items-center justify-center transition-all shrink-0 ${
+                              isSelected
+                                ? 'bg-blue-600 border-blue-600 text-white shadow-2xs'
+                                : 'bg-white/80 border-gray-300 text-transparent hover:border-gray-400'
+                            }`}
+                            title={isSelected ? "Auswahl entfernen" : "Für Bulk ZIP-Download markieren"}
+                          >
+                            <Icons.Check className="w-4 h-4 stroke-[3]" />
+                          </button>
+
                           <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden bg-gray-100 shrink-0 shadow-md">
                             {result.coverImageUrl ? (
                               <img src={result.coverImageUrl} alt="Cover" className="w-full h-full object-cover" />
@@ -1382,12 +2030,27 @@ const App: React.FC = () => {
                           </div>
 
                           <div className="min-w-0 space-y-1">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-700 text-[10px] font-black uppercase tracking-wider">
                                 A-TOWN MASTER
                               </span>
                               <span className="text-xs text-gray-400 font-mono font-bold">• {result.duration}</span>
                               {result.bpm && <span className="text-xs text-gray-400 font-mono">• {result.bpm} BPM</span>}
+                              {result.musicalKey && <span className="text-xs text-gray-400 font-mono">• {result.musicalKey}</span>}
+                              {result.masteringPreset && (
+                                <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-700 text-[10px] font-bold">
+                                  {MASTERING_PRESETS[result.masteringPreset]?.name || result.masteringPreset}
+                                </span>
+                              )}
+                              {result.voiceReferenceUsed && (
+                                <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-700 text-[10px] font-bold flex items-center gap-1">
+                                  <Icons.Mic className="w-2.5 h-2.5" />
+                                  <span>Voice Seed</span>
+                                </span>
+                              )}
+                              <span className="px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 text-[10px] font-bold uppercase">
+                                {result.exportFormat || exportFormat || 'WAV'}
+                              </span>
                             </div>
                             <h4 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight truncate">
                               {isFailed ? 'Synthese Fehlgeschlagen' : (result.title || (isGenerating ? "Generiere Meisterwerk..." : "Untitled Track"))}
@@ -1399,7 +2062,7 @@ const App: React.FC = () => {
                         </div>
 
                         {/* Top Right Action Bar */}
-                        <div className="flex items-center gap-2 self-end md:self-center">
+                        <div className="flex items-center flex-wrap gap-2 self-end md:self-center">
                           
                           {/* Like & Dislike */}
                           <button
@@ -1426,6 +2089,40 @@ const App: React.FC = () => {
                             <Icons.ThumbsDown className="w-4 h-4" />
                           </button>
 
+                          {/* Social Sharing Integration (Modal & Quick Actions) */}
+                          <div className="flex items-center bg-sky-50/70 border border-sky-200/80 rounded-2xl p-0.5 gap-0.5">
+                            <button
+                              onClick={() => handleOpenShareModal(result)}
+                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sky-700 hover:bg-white text-xs font-bold transition-all shadow-2xs active:scale-95 group"
+                              title="Song auf Social Media teilen & Deep Link generieren"
+                            >
+                              <Icons.Share2 className="w-3.5 h-3.5 group-hover:scale-110 transition-transform" />
+                              <span>Teilen</span>
+                            </button>
+                            <div className="w-[1px] h-4 bg-sky-200/60 my-auto" />
+                            <button
+                              onClick={(e) => handleQuickShareX(result, e)}
+                              className="p-1.5 rounded-lg text-sky-800 hover:bg-black hover:text-white transition-colors"
+                              title="Sofort auf X teilen"
+                            >
+                              <Icons.TwitterX className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={(e) => handleQuickShareFacebook(result, e)}
+                              className="p-1.5 rounded-lg text-sky-800 hover:bg-[#1877F2] hover:text-white transition-colors"
+                              title="Sofort auf Facebook teilen"
+                            >
+                              <Icons.Facebook className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={(e) => handleQuickCopyDeepLink(result, e)}
+                              className="p-1.5 rounded-lg text-sky-800 hover:bg-sky-200/60 transition-colors"
+                              title={copiedDeepLinkId === result.id ? "Deep Link kopiert!" : "Deep Link in die Zwischenablage kopieren"}
+                            >
+                              {copiedDeepLinkId === result.id ? <Icons.Check className="w-3 h-3 text-emerald-600 font-bold" /> : <Icons.Link className="w-3 h-3" />}
+                            </button>
+                          </div>
+
                           {/* Add to Playlist */}
                           <button
                             onClick={() => setAddToPlaylistTarget(result)}
@@ -1442,6 +2139,32 @@ const App: React.FC = () => {
                           >
                             <Icons.Sliders className="w-3.5 h-3.5" />
                             <span>Remix</span>
+                          </button>
+
+                          {/* Open in Aurora DAW */}
+                          <button
+                            onClick={() => {
+                              setStudioView('daw');
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-slate-900 border border-slate-800 text-white text-xs font-bold hover:bg-slate-800 transition-all active:scale-95 shadow-2xs"
+                            title="Track in mehrspuriger Aurora DAW öffnen"
+                          >
+                            <Icons.Sliders className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>In DAW</span>
+                          </button>
+
+                          {/* Package as ATC Asset */}
+                          <button
+                            onClick={() => {
+                              setStudioView('toolchain');
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold hover:bg-emerald-100 transition-all active:scale-95 shadow-2xs"
+                            title="Track als A-TownChain Asset bündeln & versiegeln"
+                          >
+                            <Icons.Share2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>ATC Token</span>
                           </button>
 
                           {/* Extend */}
@@ -1464,7 +2187,7 @@ const App: React.FC = () => {
                       {result.audioUrl && (
                         <div className="space-y-3 pt-4 border-t border-gray-100">
                           <div className="flex items-center justify-between flex-wrap gap-2">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="text-[11px] font-bold uppercase tracking-widest text-gray-400">Audio-Stems:</span>
                               <div className="flex bg-gray-100 p-1 rounded-xl gap-1">
                                 <button
@@ -1492,10 +2215,50 @@ const App: React.FC = () => {
                                   Instrumental
                                 </button>
                               </div>
+
+                              {/* Smart Mix & DSP Auto-Mastering Preset */}
+                              <div className="flex items-center gap-1.5 p-1 bg-purple-50/80 border border-purple-200/80 rounded-xl shadow-2xs">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleSmartMix(result)}
+                                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold transition-all active:scale-95 ${
+                                    result.smartMixApplied
+                                      ? 'bg-purple-600 text-white shadow-xs'
+                                      : 'bg-white text-purple-700 hover:bg-purple-100'
+                                  }`}
+                                  title="Genre-basierte EQ & Mastering Presets automatisch vorschlagen und anwenden"
+                                >
+                                  <Icons.Wand2 className="w-3.5 h-3.5" />
+                                  <span>Smart Mix {result.smartMixApplied ? 'Aktiv' : ''}</span>
+                                </button>
+
+                                {result.smartMixApplied && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleSmartMixPreview(result)}
+                                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                                      result.smartMixPreviewActive
+                                        ? 'bg-emerald-600 text-white shadow-2xs'
+                                        : 'bg-white text-gray-600 hover:bg-gray-100'
+                                    }`}
+                                    title="A/B Vergleich: Höre den Unterschied zwischen Original und gemastertem DSP-Mix"
+                                  >
+                                    <span>Preview: {result.smartMixPreviewActive ? 'Mastered' : 'Original'}</span>
+                                  </button>
+                                )}
+                              </div>
                             </div>
 
-                            {/* Download & Video Exports & Karaoke Studio */}
+                            {/* Download & Video Exports & Karaoke Studio & Social Share */}
                             <div className="flex items-center flex-wrap gap-2">
+                              <button
+                                onClick={() => handleOpenShareModal(result)}
+                                className="flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 rounded-xl text-xs font-bold transition-colors border border-sky-200/60 shadow-2xs active:scale-95"
+                                title="Song auf X, Facebook & via Deep Link teilen"
+                              >
+                                <Icons.Share2 className="w-3.5 h-3.5" />
+                                <span>Teilen</span>
+                              </button>
                               <button
                                 onClick={() => handleOpenKaraokeModal(result)}
                                 className="flex items-center gap-1.5 px-3 py-1.5 bg-linear-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs active:scale-95"
@@ -1509,7 +2272,7 @@ const App: React.FC = () => {
                                 className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold transition-colors"
                               >
                                 <Icons.Download className="w-3.5 h-3.5" />
-                                <span>WAV Download</span>
+                                <span>{result.exportFormat || exportFormat || 'WAV'} Download</span>
                               </button>
                               <button
                                 onClick={() => onDownloadVideo(result, false)}
@@ -1634,6 +2397,8 @@ const App: React.FC = () => {
             </div>
           </div>
         )}
+        </>
+        )}
 
         {/* Example Studio Tracks / Presets Gallery */}
         <section className="space-y-6">
@@ -1662,6 +2427,7 @@ const App: React.FC = () => {
                 onRemix={(s) => handleRemixSong(s)}
                 onOpenKaraoke={(s) => handleOpenKaraokeModal(s)}
                 onToggleLike={(id) => handleToggleLike(id)}
+                onShare={(s) => handleOpenShareModal(s)}
                 isLiked={likedSongIds.includes(song.id)}
               />
             ))}
@@ -1679,6 +2445,7 @@ const App: React.FC = () => {
           onTimeUpdate={setPlaybackCurrentTime}
           onSeek={handleSeekAudio}
           onOpenKaraoke={(t) => handleOpenKaraokeModal(t)}
+          onShare={(t) => handleOpenShareModal(t)}
           onTogglePlay={() => {
             if (isResultPlaying) {
               setIsResultPlaying(null);
@@ -1772,6 +2539,30 @@ const App: React.FC = () => {
         }}
       />
 
+      {/* OpenAI Studio Assistent & Hitmaker Modal */}
+      <OpenAIAssistantModal
+        isOpen={isOpenAiAssistantOpen}
+        onClose={() => setIsOpenAiAssistantOpen(false)}
+        initialPrompt={customStyle || prompt}
+        initialGenre={customStyle.split(',')[0] || 'German Trap'}
+        onApplyConcept={(concept) => {
+          if (concept.title) setCustomTitle(concept.title);
+          if (concept.bpm) setBpm(concept.bpm);
+          if (concept.key) setMusicalKey(concept.key);
+          if (concept.lyrics) {
+            setCustomLyrics(concept.lyrics);
+            setIsInstrumentalOnly(false);
+          }
+          if (concept.prompt) {
+            setCustomStyle(concept.prompt);
+          }
+        }}
+        onApplyPrompt={(enhancedPrompt) => {
+          setCustomStyle(enhancedPrompt);
+          setPrompt(enhancedPrompt);
+        }}
+      />
+
       {/* Saved Prompts Drawer */}
       <PromptDrawer
         isOpen={isPromptDrawerOpen}
@@ -1786,6 +2577,20 @@ const App: React.FC = () => {
         currentDuration={duration}
         currentLyricsOption={lyricsOption}
         currentCustomLyrics={customLyrics}
+      />
+
+      {/* Social Media Sharing Modal (X, Facebook, Deep Links, QR-Code) */}
+      <ShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        track={shareModalTrack}
+      />
+
+      {/* Aurora Generation Hash v1.0 & ATC-CIS Modal */}
+      <AuroraGenerationHashModal
+        isOpen={isGenerationHashModalOpen}
+        onClose={() => setIsGenerationHashModalOpen(false)}
+        activeSongTitle={currentlyPlayingTrack?.title || gen.results[0]?.title || 'Cyberpunk Skyline'}
       />
 
     </div>
